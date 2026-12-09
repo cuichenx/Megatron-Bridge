@@ -411,24 +411,32 @@ class TestCheckpointUtilities:
     @patch("torch.distributed.get_rank")
     @patch("torch.distributed.all_reduce")
     @patch("builtins.open", create=True)
-    def test_read_metadata_iteration(self, mock_open, mock_all_reduce, mock_get_rank, mock_dist_init):
+    @pytest.mark.parametrize("saved_iteration", [0, 1000])
+    def test_read_metadata_iteration(self, mock_open, mock_all_reduce, mock_get_rank, mock_dist_init, saved_iteration):
         """Test reading iteration from Megatron-LM tracker file."""
         mock_dist_init.return_value = True
         mock_get_rank.return_value = 0
         mock_file = mock_open.return_value.__enter__.return_value
-        mock_file.read.return_value = "1000"
+        mock_file.read.return_value = str(saved_iteration)
 
         # Mock tensor operations - need to make it subscriptable
         mock_tensor_item = Mock()
-        mock_tensor_item.item.return_value = 1000
+        mock_tensor_item.item.return_value = saved_iteration
         mock_tensor = Mock()
         mock_tensor.__getitem__ = Mock(return_value=mock_tensor_item)  # Make it subscriptable
 
         with patch("torch.tensor", return_value=mock_tensor):
             iteration, release = read_metadata("/path/to/tracker")
 
-        assert iteration == 1000
+        assert iteration == saved_iteration
         assert release is False
+
+    @patch("torch.distributed.is_initialized", return_value=False)
+    @patch("builtins.open", create=True)
+    def test_read_metadata_negative_iteration(self, mock_open, mock_dist_init):
+        mock_open.return_value.__enter__.return_value.read.return_value = "-1"
+        with pytest.raises(AssertionError, match="error parsing metadata file"):
+            read_metadata("/path/to/tracker")
 
     @patch("torch.distributed.is_initialized")
     @patch("builtins.open", create=True)
